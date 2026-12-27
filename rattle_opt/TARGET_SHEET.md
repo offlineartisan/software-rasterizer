@@ -2,7 +2,7 @@
 
 - **Upstream repo:** `https://github.com/nikolausrauch/software-rasterizer`
 - **Default / PR base branch:** `master` (commit `1637c50`)
-- **Direct fork checkout:** `/home/offlineartisan/code/rattle-scratchpad/software-rasterizer`
+- **Direct fork checkout:** `<repo>`
 - **Crate slug:** `software_rasterizer`
 
 ## Policy, License & Integration Rules
