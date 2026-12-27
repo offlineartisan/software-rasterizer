@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) scalar base kernels
+//! modeling the hot triangle rasterization math of `nikolausrauch/software-rasterizer`
+//! (`rasterizer/renderer.h:164-223`, `rasterizer/math/utility.h:12-25`).
+//!
+//! Directly reuses `@rattle_dsp_proofs//dsp_core` (`add32`, `sub32`, `mul32`, `div32`).
+
+use dsp_core::{add32, div32, mul32, sub32};
+
+/// 2D triangle signed area determinant `D = e0.x * e1.y - e1.x * e0.y`,
+/// matching both `cross(v1 - v0, v2 - v0).z` (`renderer.h:168`) and `barycentric` `D` (`utility.h:18`).
+#[inline(always)]
+pub fn tri_det2d_f32_scalar(
+    ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32,
+) -> (f32, f32, f32, f32, f32)
+    ensures e0x_eq { specs.canonicalize result.0 ≡ specs.sub32_spec bx ax }
+    ensures e0y_eq { specs.canonicalize result.1 ≡ specs.sub32_spec by ay }
+    ensures e1x_eq { specs.canonicalize result.2 ≡ specs.sub32_spec cx ax }
+    ensures e1y_eq { specs.canonicalize result.3 ≡ specs.sub32_spec cy ay }
+    ensures det_eq { specs.canonicalize result.4 ≡ specs.tri_det2d_f32 ax ay bx by cx cy }
+{
+    let e0x = sub32(bx, ax);
+    let e0y = sub32(by, ay);
+    let e1x = sub32(cx, ax);
+    let e1y = sub32(cy, ay);
+    let det = sub32(mul32(e0x, e1y), mul32(e1x, e0y));
+    (e0x, e0y, e1x, e1y, det)
+}
+
+/// Upstream-order per-pixel 2D barycentric coordinates (`utility.h:12-25`, 2 divisions/pixel).
+#[inline(always)]
+pub fn barycentric2d_f32_scalar(
+    ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, px: f32, py: f32,
+) -> (f32, f32, f32)
+    ensures {
+        let r = specs.bary2d_upstream_f32 ax ay bx by cx cy px py in
+        (specs.canonicalize result.0 ≡ r.0)
+        × (specs.canonicalize result.1 ≡ r.1)
+        × (specs.canonicalize result.2 ≡ r.2)
+    }
+{
+    let e0x = sub32(bx, ax);
+    let e0y = sub32(by, ay);
+    let e1x = sub32(cx, ax);
+    let e1y = sub32(cy, ay);
+    let v2x = sub32(px, ax);
+    let v2y = sub32(py, ay);
+    let det = sub32(mul32(e0x, e1y), mul32(e1x, e0y));
+    let v = div32(sub32(mul32(v2x, e1y), mul32(e1x, v2y)), det);
+    let w = div32(sub32(mul32(e0x, v2y), mul32(v2x, e0y)), det);
+    let u = sub32(sub32(1.0_f32, v), w);
+    (u, v, w)
+}
+
+/// Hoisted-inverse 2D barycentric evaluation (0 divisions/pixel; multiplies by precomputed `inv_det`).
+#[inline(always)]
+pub fn barycentric2d_hoisted_f32_scalar(
+    ax: f32, ay: f32, e0x: f32, e0y: f32, e1x: f32, e1y: f32, inv_det: f32, px: f32, py: f32,
+) -> (f32, f32, f32)
+    ensures {
+        let r = specs.bary2d_hoisted_f32 ax ay e0x e0y e1x e1y inv_det px py in
+        (specs.canonicalize result.0 ≡ r.0)
+        × (specs.canonicalize result.1 ≡ r.1)
+        × (specs.canonicalize result.2 ≡ r.2)
+    }
+{
+    let v2x = sub32(px, ax);
+    let v2y = sub32(py, ay);
+    let ev = sub32(mul32(v2x, e1y), mul32(e1x, v2y));
+    let ew = sub32(mul32(e0x, v2y), mul32(v2x, e0y));
+    let v = mul32(ev, inv_det);
+    let w = mul32(ew, inv_det);
+    let u = sub32(sub32(1.0_f32, v), w);
+    (u, v, w)
+}
+
+/// Scalar row evaluation using hoisted `inv_det` (baseline for AVX2 `f32x8` parity).
+pub fn barycentric2d_row_base(
+    ax: f32, ay: f32, e0x: f32, e0y: f32, e1x: f32, e1y: f32, inv_det: f32,
+    px: &[f32], py: f32,
+    u_out: &mut [f32], v_out: &mut [f32], w_out: &mut [f32],
+)
+    requires {
+        (length u_out.old ≡ length px.now)
+        × (length v_out.old ≡ length px.now)
+        × (length w_out.old ≡ length px.now)
+    }
+    ensures len_u { length u_out.new ≡ length px.now }
+    ensures len_v { length v_out.new ≡ length px.now }
+    ensures len_w { length w_out.new ≡ length px.now }
+    ensures elems {
+        (k : ℕ) → k < length px.now →
+            let r = specs.bary2d_hoisted_f32 ax ay e0x e0y e1x e1y inv_det (specs.lane_f32 px.now k) py in
+            (specs.clane_f32 u_out.new k ≡ r.0)
+            × (specs.clane_f32 v_out.new k ≡ r.1)
+            × (specs.clane_f32 w_out.new k ≡ r.2)
+    }
+{
+    let n = px.len();
+    let mut i: usize = 0;
+    'bary_base: while i < n {
+        let (u, v, w) = barycentric2d_hoisted_f32_scalar(
+            ax, ay, e0x, e0y, e1x, e1y, inv_det, px[i], py,
+        );
+        u_out[i] = u;
+        v_out[i] = v;
+        w_out[i] = w;
+        i += 1;
+    }
+}
+
+/// Upstream-order perspective-correct barycentrics (`renderer.h:184,200-202`, 3 divisions/fragment).
+#[inline(always)]
+pub fn persp_correct_upstream_f32_scalar(
+    bx: f32, by: f32, bz: f32, w0: f32, w1: f32, w2: f32,
+) -> (f32, f32, f32)
+    ensures {
+        let r = specs.persp_bc_upstream_f32 bx by bz w0 w1 w2 in
+        (specs.canonicalize result.0 ≡ r.0)
+        × (specs.canonicalize result.1 ≡ r.1)
+        × (specs.canonicalize result.2 ≡ r.2)
+    }
+{
+    let w = add32(add32(mul32(bx, w0), mul32(by, w1)), mul32(bz, w2));
+    let px = mul32(mul32(div32(1.0_f32, w), bx), w0);
+    let py = mul32(mul32(div32(1.0_f32, w), by), w1);
+    let pz = mul32(mul32(div32(1.0_f32, w), bz), w2);
+    (px, py, pz)
+}
+
+/// Hoisted single-reciprocal perspective-correct barycentrics (1 division/fragment, reuses `bx*w0`).
+#[inline(always)]
+pub fn persp_correct_hoisted_f32_scalar(
+    bx: f32, by: f32, bz: f32, w0: f32, w1: f32, w2: f32,
+) -> (f32, f32, f32)
+    ensures {
+        let r = specs.persp_bc_hoisted_f32 bx by bz w0 w1 w2 in
+        (specs.canonicalize result.0 ≡ r.0)
+        × (specs.canonicalize result.1 ≡ r.1)
+        × (specs.canonicalize result.2 ≡ r.2)
+    }
+{
+    let pw0 = mul32(bx, w0);
+    let pw1 = mul32(by, w1);
+    let pw2 = mul32(bz, w2);
+    let w = add32(add32(pw0, pw1), pw2);
+    let inv_w = div32(1.0_f32, w);
+    (mul32(pw0, inv_w), mul32(pw1, inv_w), mul32(pw2, inv_w))
+}
+
+/// Scalar batch perspective-correct barycentrics using hoisted single `inv_w`.
+pub fn persp_correct_batch_base(
+    bx: &[f32], by: &[f32], bz: &[f32],
+    w0: f32, w1: f32, w2: f32,
+    ox: &mut [f32], oy: &mut [f32], oz: &mut [f32],
+)
+    requires {
+        (length by.now ≡ length bx.now)
+        × (length bz.now ≡ length bx.now)
+        × (length ox.old ≡ length bx.now)
+        × (length oy.old ≡ length bx.now)
+        × (length oz.old ≡ length bx.now)
+    }
+    ensures len_x { length ox.new ≡ length bx.now }
+    ensures len_y { length oy.new ≡ length bx.now }
+    ensures len_z { length oz.new ≡ length bx.now }
+    ensures elems {
+        (k : ℕ) → k < length bx.now →
+            let r = specs.persp_bc_hoisted_f32
+                (specs.lane_f32 bx.now k) (specs.lane_f32 by.now k) (specs.lane_f32 bz.now k)
+                w0 w1 w2 in
+            (specs.clane_f32 ox.new k ≡ r.0)
+            × (specs.clane_f32 oy.new k ≡ r.1)
+            × (specs.clane_f32 oz.new k ≡ r.2)
+    }
+{
+    let n = bx.len();
+    let mut i: usize = 0;
+    'persp_base: while i < n {
+        let (rx, ry, rz) = persp_correct_hoisted_f32_scalar(bx[i], by[i], bz[i], w0, w1, w2);
+        ox[i] = rx;
+        oy[i] = ry;
+        oz[i] = rz;
+        i += 1;
+    }
+}
+
+#[test]
+fn test_software_rasterizer_base_smoke()
+    panics_only_if { ⊤ }
+{
+    // Right triangle (0,0), (4,0), (0,4): D = 4*4 - 0*0 = 16
+    let (e0x, e0y, e1x, e1y, det) = tri_det2d_f32_scalar(0.0, 0.0, 4.0, 0.0, 0.0, 4.0);
+    assert_eq!(det, 16.0);
+    let inv_det = div32(1.0_f32, det);
+
+    // Point (1, 1) -> v = 1/4 = 0.25, w = 1/4 = 0.25, u = 0.5
+    let (u0, v0, w0) = barycentric2d_f32_scalar(0.0, 0.0, 4.0, 0.0, 0.0, 4.0, 1.0, 1.0);
+    let (u1, v1, w1) = barycentric2d_hoisted_f32_scalar(0.0, 0.0, e0x, e0y, e1x, e1y, inv_det, 1.0, 1.0);
+    assert_eq!(u0, 0.5);
+    assert_eq!(v0, 0.25);
+    assert_eq!(w0, 0.25);
+    assert_eq!(u1, u0);
+    assert_eq!(v1, v0);
+    assert_eq!(w1, w0);
+
+    // Perspective correction with equal weights (1,1,1): unchanged
+    let (px0, py0, pz0) = persp_correct_upstream_f32_scalar(0.5, 0.25, 0.25, 1.0, 1.0, 1.0);
+    let (px1, py1, pz1) = persp_correct_hoisted_f32_scalar(0.5, 0.25, 0.25, 1.0, 1.0, 1.0);
+    assert_eq!(px0, 0.5);
+    assert_eq!(py0, 0.25);
+    assert_eq!(pz0, 0.25);
+    assert_eq!(px1, px0);
+    assert_eq!(py1, py0);
+    assert_eq!(pz1, pz0);
+
+    // Perspective correction with dyadic weights (0.5, 0.25, 0.25)
+    let (qx, qy, qz) = persp_correct_hoisted_f32_scalar(0.5, 0.25, 0.25, 0.5, 0.25, 0.25);
+    let (ux, uy, uz) = persp_correct_upstream_f32_scalar(0.5, 0.25, 0.25, 0.5, 0.25, 0.25);
+    assert_eq!(qx, ux);
+    assert_eq!(qy, uy);
+    assert_eq!(qz, uz);
+}

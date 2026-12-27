@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) AVX2 `f32x8` kernels
+//! for `nikolausrauch/software-rasterizer`, proved 0-ULP bit-exact against
+//! `software_rasterizer_base` hoisted specs.
+//!
+//! Directly reuses `@rattle_dsp_proofs//dsp_core` (`load_f32x8`, `store_f32x8`).
+
+use core::simd::prelude::*;
+use dsp_core::{load_f32x8, store_f32x8};
+use software_rasterizer_base::{
+    barycentric2d_hoisted_f32_scalar, persp_correct_hoisted_f32_scalar,
+};
+
+#[inline(always)]
+fn barycentric2d_hoisted_f32x8(
+    vax: f32x8, vay: f32x8,
+    ve0x: f32x8, ve0y: f32x8,
+    ve1x: f32x8, ve1y: f32x8,
+    vinv_det: f32x8,
+    vpx: f32x8, vpy: f32x8,
+    vone: f32x8,
+) -> (f32x8, f32x8, f32x8)
+    requires { (l : ℕ) → l < 8 → specs.lane_f32 vone l ≡ specs.one32 }
+    ensures {
+        (l : ℕ) → l < 8 →
+            let r = specs.bary2d_hoisted_f32
+                (specs.lane_f32 vax l) (specs.lane_f32 vay l)
+                (specs.lane_f32 ve0x l) (specs.lane_f32 ve0y l)
+                (specs.lane_f32 ve1x l) (specs.lane_f32 ve1y l)
+                (specs.lane_f32 vinv_det l)
+                (specs.lane_f32 vpx l) (specs.lane_f32 vpy l) in
+            (specs.clane_f32 result.0 l ≡ r.0)
+            × (specs.clane_f32 result.1 l ≡ r.1)
+            × (specs.clane_f32 result.2 l ≡ r.2)
+    }
+{
+    let v2x = vpx - vax;
+    let v2y = vpy - vay;
+    let ev = (v2x * ve1y) - (ve1x * v2y);
+    let ew = (ve0x * v2y) - (v2x * ve0y);
+    let v = ev * vinv_det;
+    let w = ew * vinv_det;
+    let u = (vone - v) - w;
+    (u, v, w)
+}
+
+#[inline(never)]
+pub fn barycentric2d_row_opt(
+    ax: f32, ay: f32, e0x: f32, e0y: f32, e1x: f32, e1y: f32, inv_det: f32,
+    px: &[f32], py: f32,
+    u_out: &mut [f32], v_out: &mut [f32], w_out: &mut [f32],
+)
+    requires {
+        (length u_out.old ≡ length px.now)
+        × (length v_out.old ≡ length px.now)
+        × (length w_out.old ≡ length px.now)
+    }
+    ensures len_u { length u_out.new ≡ length px.now }
+    ensures len_v { length v_out.new ≡ length px.now }
+    ensures len_w { length w_out.new ≡ length px.now }
+    ensures elems {
+        (k : ℕ) → k < length px.now →
+            let r = specs.bary2d_hoisted_f32 ax ay e0x e0y e1x e1y inv_det (specs.lane_f32 px.now k) py in
+            (specs.clane_f32 u_out.new k ≡ r.0)
+            × (specs.clane_f32 v_out.new k ≡ r.1)
+            × (specs.clane_f32 w_out.new k ≡ r.2)
+    }
+{
+    let n = px.len();
+    let vax = f32x8::splat(ax);
+    let vay = f32x8::splat(ay);
+    let ve0x = f32x8::splat(e0x);
+    let ve0y = f32x8::splat(e0y);
+    let ve1x = f32x8::splat(e1x);
+    let ve1y = f32x8::splat(e1y);
+    let vinv_det = f32x8::splat(inv_det);
+    let vpy = f32x8::splat(py);
+    let vone = f32x8::splat(1.0_f32);
+    let mut i: usize = 0;
+    'bary_opt_main: while i + 8 <= n {
+        let vpx = load_f32x8(px, i);
+        let (vu, vv, vw) = barycentric2d_hoisted_f32x8(
+            vax, vay, ve0x, ve0y, ve1x, ve1y, vinv_det, vpx, vpy, vone,
+        );
+        store_f32x8(u_out, i, vu);
+        store_f32x8(v_out, i, vv);
+        store_f32x8(w_out, i, vw);
+        i += 8;
+    }
+    'bary_opt_tail: while i < n {
+        let (u, v, w) = barycentric2d_hoisted_f32_scalar(
+            ax, ay, e0x, e0y, e1x, e1y, inv_det, px[i], py,
+        );
+        u_out[i] = u;
+        v_out[i] = v;
+        w_out[i] = w;
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn persp_correct_hoisted_f32x8(
+    vbx: f32x8, vby: f32x8, vbz: f32x8,
+    vw0: f32x8, vw1: f32x8, vw2: f32x8,
+    vone: f32x8,
+) -> (f32x8, f32x8, f32x8)
+    requires { (l : ℕ) → l < 8 → specs.lane_f32 vone l ≡ specs.one32 }
+    ensures {
+        (l : ℕ) → l < 8 →
+            let r = specs.persp_bc_hoisted_f32
+                (specs.lane_f32 vbx l) (specs.lane_f32 vby l) (specs.lane_f32 vbz l)
+                (specs.lane_f32 vw0 l) (specs.lane_f32 vw1 l) (specs.lane_f32 vw2 l) in
+            (specs.clane_f32 result.0 l ≡ r.0)
+            × (specs.clane_f32 result.1 l ≡ r.1)
+            × (specs.clane_f32 result.2 l ≡ r.2)
+    }
+{
+    let pw0 = vbx * vw0;
+    let pw1 = vby * vw1;
+    let pw2 = vbz * vw2;
+    let w = (pw0 + pw1) + pw2;
+    let inv_w = vone / w;
+    (pw0 * inv_w, pw1 * inv_w, pw2 * inv_w)
+}
+
+#[inline(never)]
+pub fn persp_correct_batch_opt(
+    bx: &[f32], by: &[f32], bz: &[f32],
+    w0: f32, w1: f32, w2: f32,
+    ox: &mut [f32], oy: &mut [f32], oz: &mut [f32],
+)
+    requires {
+        (length by.now ≡ length bx.now)
+        × (length bz.now ≡ length bx.now)
+        × (length ox.old ≡ length bx.now)
+        × (length oy.old ≡ length bx.now)
+        × (length oz.old ≡ length bx.now)
+    }
+    ensures len_x { length ox.new ≡ length bx.now }
+    ensures len_y { length oy.new ≡ length bx.now }
+    ensures len_z { length oz.new ≡ length bx.now }
+    ensures elems {
+        (k : ℕ) → k < length bx.now →
+            let r = specs.persp_bc_hoisted_f32
+                (specs.lane_f32 bx.now k) (specs.lane_f32 by.now k) (specs.lane_f32 bz.now k)
+                w0 w1 w2 in
+            (specs.clane_f32 ox.new k ≡ r.0)
+            × (specs.clane_f32 oy.new k ≡ r.1)
+            × (specs.clane_f32 oz.new k ≡ r.2)
+    }
+{
+    let n = bx.len();
+    let vw0 = f32x8::splat(w0);
+    let vw1 = f32x8::splat(w1);
+    let vw2 = f32x8::splat(w2);
+    let vone = f32x8::splat(1.0_f32);
+    let mut i: usize = 0;
+    'persp_opt_main: while i + 8 <= n {
+        let (rx, ry, rz) = persp_correct_hoisted_f32x8(
+            load_f32x8(bx, i), load_f32x8(by, i), load_f32x8(bz, i),
+            vw0, vw1, vw2, vone,
+        );
+        store_f32x8(ox, i, rx);
+        store_f32x8(oy, i, ry);
+        store_f32x8(oz, i, rz);
+        i += 8;
+    }
+    'persp_opt_tail: while i < n {
+        let (rx, ry, rz) = persp_correct_hoisted_f32_scalar(bx[i], by[i], bz[i], w0, w1, w2);
+        ox[i] = rx;
+        oy[i] = ry;
+        oz[i] = rz;
+        i += 1;
+    }
+}
+
+#[test]
+fn test_software_rasterizer_opt_parity()
+    panics_only_if { ⊤ }
+{
+    let px = [0.5_f32, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 0.25, 1.25, 2.75];
+    let mut bu = [0.0_f32; 11];
+    let mut bv = [0.0_f32; 11];
+    let mut bw = [0.0_f32; 11];
+    let mut ou = [0.0_f32; 11];
+    let mut ov = [0.0_f32; 11];
+    let mut ow = [0.0_f32; 11];
+
+    software_rasterizer_base::barycentric2d_row_base(
+        0.0, 0.0, 4.0, 0.0, 0.0, 4.0, 0.0625,
+        &px, 1.0, &mut bu, &mut bv, &mut bw,
+    );
+    barycentric2d_row_opt(
+        0.0, 0.0, 4.0, 0.0, 0.0, 4.0, 0.0625,
+        &px, 1.0, &mut ou, &mut ov, &mut ow,
+    );
+    assert_eq!(ou[0], bu[0]); assert_eq!(ov[0], bv[0]); assert_eq!(ow[0], bw[0]);
+    assert_eq!(ou[7], bu[7]); assert_eq!(ov[7], bv[7]); assert_eq!(ow[7], bw[7]);
+    assert_eq!(ou[8], bu[8]); assert_eq!(ov[8], bv[8]); assert_eq!(ow[8], bw[8]);
+    assert_eq!(ou[10], bu[10]); assert_eq!(ov[10], bv[10]); assert_eq!(ow[10], bw[10]);
+
+    let mut box_ = [0.0_f32; 11];
+    let mut boy = [0.0_f32; 11];
+    let mut boz = [0.0_f32; 11];
+    let mut oox = [0.0_f32; 11];
+    let mut ooy = [0.0_f32; 11];
+    let mut ooz = [0.0_f32; 11];
+    software_rasterizer_base::persp_correct_batch_base(
+        &bu, &bv, &bw, 0.5, 0.25, 0.25, &mut box_, &mut boy, &mut boz,
+    );
+    persp_correct_batch_opt(
+        &bu, &bv, &bw, 0.5, 0.25, 0.25, &mut oox, &mut ooy, &mut ooz,
+    );
+    assert_eq!(oox[0], box_[0]); assert_eq!(ooy[0], boy[0]); assert_eq!(ooz[0], boz[0]);
+    assert_eq!(oox[7], box_[7]); assert_eq!(ooy[7], boy[7]); assert_eq!(ooz[7], boz[7]);
+    assert_eq!(oox[8], box_[8]); assert_eq!(ooy[8], boy[8]); assert_eq!(ooz[8], boz[8]);
+    assert_eq!(oox[10], box_[10]); assert_eq!(ooy[10], boy[10]); assert_eq!(ooz[10], boz[10]);
+}

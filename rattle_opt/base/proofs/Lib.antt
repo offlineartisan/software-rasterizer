@@ -1,0 +1,240 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Geom use cross_q_z
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.GeometryBounds use tri_barycentric_unity_q
+from Rattle.dsp_core.specs.Lemmas.GridIndex use idx2d_eq, idx2d_lt
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32
+from Rattle.software_rasterizer_base.crate.needs use
+    barycentric2d_f32_scalar-returns-goal,
+    barycentric2d_hoisted_f32_scalar-returns-goal,
+    barycentric2d_row_base-bary_base-preserved-goal,
+    persp_correct_batch_base-persp_base-preserved-goal,
+    persp_correct_hoisted_f32_scalar-returns-goal,
+    persp_correct_upstream_f32_scalar-returns-goal
+from Rattle.software_rasterizer_base.specs use edge_ev_q, edge_ew_q
+from RattleFloats.Solve.Rat use alike, atom as qatom, ring
+from RattleIeee.Float use canonicalize
+from native.List use elements, length-set, set
+from reals.Rational.Rat use ℚ, 𝟘, 𝟙, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌/◌ as ◌/ℚ◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, length-set)
+
+-- ============================================================================
+-- Exact ℚ / ℕ algebraic proofs linking upstream and hoisted/incremental forms
+-- ============================================================================
+
+-- 1. 2D determinant equals cross_q_z (justifies reusing D for backface culling)
+pub tri_det_eq_cross_z_q :
+    (e0x e0y e1x e1y : ℚ) → (e0x *ℚ e1y -ℚ e1x *ℚ e0y) ≡ cross_q_z e0x e0y 𝟘 e1x e1y 𝟘
+tri_det_eq_cross_z_q e0x e0y e1x e1y = ring (reify qatom) unfold alike in tt
+
+-- 2. Incremental row/column edge stepping identities (justifies dx/dy stepping)
+pub edge_ev_step_x_q :
+    (e1x e1y v2x v2y dx : ℚ)
+    → edge_ev_q e1x e1y (v2x +ℚ dx) v2y ≡ edge_ev_q e1x e1y v2x v2y +ℚ dx *ℚ e1y
+edge_ev_step_x_q e1x e1y v2x v2y dx = ring (reify qatom) unfold alike in tt
+
+pub edge_ew_step_x_q :
+    (e0x e0y v2x v2y dx : ℚ)
+    → edge_ew_q e0x e0y (v2x +ℚ dx) v2y ≡ edge_ew_q e0x e0y v2x v2y -ℚ dx *ℚ e0y
+edge_ew_step_x_q e0x e0y v2x v2y dx = ring (reify qatom) unfold alike in tt
+
+pub edge_ev_step_y_q :
+    (e1x e1y v2x v2y dy : ℚ)
+    → edge_ev_q e1x e1y v2x (v2y +ℚ dy) ≡ edge_ev_q e1x e1y v2x v2y -ℚ dy *ℚ e1x
+edge_ev_step_y_q e1x e1y v2x v2y dy = ring (reify qatom) unfold alike in tt
+
+pub edge_ew_step_y_q :
+    (e0x e0y v2x v2y dy : ℚ)
+    → edge_ew_q e0x e0y v2x (v2y +ℚ dy) ≡ edge_ew_q e0x e0y v2x v2y +ℚ dy *ℚ e0x
+edge_ew_step_y_q e0x e0y v2x v2y dy = ring (reify qatom) unfold alike in tt
+
+-- 3. Barycentric partition of unity (directly reusing dsp_core GeometryBounds)
+pub bary_unity_reuse_q : (v w : ℚ) → (v +ℚ w) +ℚ ((𝟙 -ℚ v) -ℚ w) ≡ 𝟙
+bary_unity_reuse_q v w = tri_barycentric_unity_q v w
+
+-- 4. Single-reciprocal perspective correction equivalence over ℚ
+pub persp_single_inv_eq_q :
+    (bx by bz w0 w1 w2 inv_w : ℚ)
+    → ((bx *ℚ w0) *ℚ inv_w ≡ (inv_w *ℚ bx) *ℚ w0)
+      × ((by *ℚ w1) *ℚ inv_w ≡ (inv_w *ℚ by) *ℚ w1)
+      × ((bz *ℚ w2) *ℚ inv_w ≡ (inv_w *ℚ bz) *ℚ w2)
+persp_single_inv_eq_q bx by bz w0 w1 w2 inv_w =
+    ( ring (reify qatom) unfold alike in tt
+    , ring (reify qatom) unfold alike in tt
+    , ring (reify qatom) unfold alike in tt
+    )
+
+-- 5. Row-major pixel index bounds and injectivity (directly reusing dsp_core GridIndex)
+pub pixel_row_major_lt :
+    (x y width height : ℕ) → x < width → y < height → y * width + x < height * width
+pixel_row_major_lt x y width height hx hy = idx2d_lt x y width height hx hy
+
+pub pixel_row_major_inj :
+    (x1 y1 x2 y2 width : ℕ) → x1 < width → x2 < width
+    → y1 * width + x1 ≡ y2 * width + x2 → (y1 ≡ y2) × (x1 ≡ x2)
+pixel_row_major_inj x1 y1 x2 y2 width h1 h2 eq = idx2d_eq x1 y1 x2 y2 width h1 h2 eq
+
+-- ============================================================================
+-- Rattle kernel postcondition & loop-preservation proofs (0 axioms)
+-- ============================================================================
+
+pub barycentric2d_f32_scalar-returns {𝓁} : barycentric2d_f32_scalar-returns-goal {𝓁}
+barycentric2d_f32_scalar-returns known =
+    let h0 = known.sub32-e0x.ensures.value in
+    let h1 = known.sub32-e0y.ensures.value in
+    let h2 = known.sub32-e1x.ensures.value in
+    let h3 = known.sub32-e1y.ensures.value in
+    let h4 = known.sub32-v2x.ensures.value in
+    let h5 = known.sub32-v2y.ensures.value in
+    let hm1 = known.mul32.ensures.value in
+    let hm2 = known.mul32-2.ensures.value in
+    let hdet = known.sub32-det.ensures.value in
+    let hm3 = known.mul32-3.ensures.value in
+    let hm4 = known.mul32-4.ensures.value in
+    let hnv = known.sub32.ensures.value in
+    let hv = known.div32-v.ensures.value in
+    let hm5 = known.mul32-5.ensures.value in
+    let hm6 = known.mul32-6.ensures.value in
+    let hnw = known.sub32-2.ensures.value in
+    let hw = known.div32-w.ensures.value in
+    let hu1 = known.sub32-3.ensures.value in
+    let hu = known.sub32-u.ensures.value in
+    ( grind only (canon, h0, h1, h2, h3, h4, h5, hm1, hm2, hdet, hm3, hm4, hnv, hv, hm5, hm6, hnw, hw, hu1, hu)
+    , grind only (canon, h0, h1, h2, h3, h4, h5, hm1, hm2, hdet, hm3, hm4, hnv, hv)
+    , grind only (canon, h0, h1, h2, h3, h4, h5, hm1, hm2, hdet, hm5, hm6, hnw, hw)
+    )
+
+pub barycentric2d_hoisted_f32_scalar-returns {𝓁} : barycentric2d_hoisted_f32_scalar-returns-goal {𝓁}
+barycentric2d_hoisted_f32_scalar-returns known =
+    let h4 = known.sub32-v2x.ensures.value in
+    let h5 = known.sub32-v2y.ensures.value in
+    let hm1 = known.mul32.ensures.value in
+    let hm2 = known.mul32-2.ensures.value in
+    let hev = known.sub32-ev.ensures.value in
+    let hm3 = known.mul32-3.ensures.value in
+    let hm4 = known.mul32-4.ensures.value in
+    let hew = known.sub32-ew.ensures.value in
+    let hv = known.mul32-v.ensures.value in
+    let hw = known.mul32-w.ensures.value in
+    let hu1 = known.sub32.ensures.value in
+    let hu = known.sub32-u.ensures.value in
+    ( grind only (canon, h4, h5, hm1, hm2, hev, hm3, hm4, hew, hv, hw, hu1, hu)
+    , grind only (canon, h4, h5, hm1, hm2, hev, hv)
+    , grind only (canon, h4, h5, hm3, hm4, hew, hw)
+    )
+
+pub persp_correct_upstream_f32_scalar-returns {𝓁} : persp_correct_upstream_f32_scalar-returns-goal {𝓁}
+persp_correct_upstream_f32_scalar-returns known =
+    let hm0 = known.mul32.ensures.value in
+    let hm1 = known.mul32-2.ensures.value in
+    let ha1 = known.add32.ensures.value in
+    let hm2 = known.mul32-3.ensures.value in
+    let hw = known.add32-w.ensures.value in
+    let hd1 = known.div32.ensures.value in
+    let hm3 = known.mul32-4.ensures.value in
+    let hpx = known.mul32-px.ensures.value in
+    let hd2 = known.div32-2.ensures.value in
+    let hm4 = known.mul32-5.ensures.value in
+    let hpy = known.mul32-py.ensures.value in
+    let hd3 = known.div32-3.ensures.value in
+    let hm5 = known.mul32-6.ensures.value in
+    let hpz = known.mul32-pz.ensures.value in
+    ( grind only (canon, hm0, hm1, ha1, hm2, hw, hd1, hm3, hpx)
+    , grind only (canon, hm0, hm1, ha1, hm2, hw, hd2, hm4, hpy)
+    , grind only (canon, hm0, hm1, ha1, hm2, hw, hd3, hm5, hpz)
+    )
+
+pub persp_correct_hoisted_f32_scalar-returns {𝓁} : persp_correct_hoisted_f32_scalar-returns-goal {𝓁}
+persp_correct_hoisted_f32_scalar-returns known =
+    let hp0 = known.mul32-pw0.ensures.value in
+    let hp1 = known.mul32-pw1.ensures.value in
+    let hp2 = known.mul32-pw2.ensures.value in
+    let ha1 = known.add32.ensures.value in
+    let hw = known.add32-w.ensures.value in
+    let hinv = known.div32-inv_w.ensures.value in
+    let hrx = known.mul32.ensures.value in
+    let hry = known.mul32-2.ensures.value in
+    let hrz = known.mul32-3.ensures.value in
+    ( grind only (canon, hp0, hp1, hp2, ha1, hw, hinv, hrx)
+    , grind only (canon, hp0, hp1, hp2, ha1, hw, hinv, hry)
+    , grind only (canon, hp0, hp1, hp2, ha1, hw, hinv, hrz)
+    )
+
+pub barycentric2d_row_base-bary_base-preserved {𝓁} : barycentric2d_row_base-bary_base-preserved-goal {𝓁}
+barycentric2d_row_base-bary_base-preserved known =
+    let i = known.bary_base.i in
+    let prev = known.bary_base.invariant.4 in
+    let r = known.barycentric2d_hoisted_f32_scalar-u.result in
+    ( omega
+    , omega (length-set known.bary_base.u_out i r.0)
+    , omega (length-set known.bary_base.v_out i r.1)
+    , omega (length-set known.bary_base.w_out i r.2)
+    , λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( grind only (elements, p.0, lt_i)
+              , grind only (elements, p.1, lt_i)
+              , grind only (elements, p.2, lt_i)
+              )
+          | inr eq_i ↦
+              let hs = known.barycentric2d_hoisted_f32_scalar-u.ensures.value in
+              let hu : lane_f32 (set known.bary_base.u_out i r.0) k ≡ r.0 =
+                  grind only (elements, eq_i, known.bary_base.invariant.1, known.bary_base-test.is, known.len-n.ensures.value) in
+              let hv : lane_f32 (set known.bary_base.v_out i r.1) k ≡ r.1 =
+                  grind only (elements, eq_i, known.bary_base.invariant.2, known.bary_base-test.is, known.len-n.ensures.value) in
+              let hw : lane_f32 (set known.bary_base.w_out i r.2) k ≡ r.2 =
+                  grind only (elements, eq_i, known.bary_base.invariant.3, known.bary_base-test.is, known.len-n.ensures.value) in
+              let epx = elem_lane_f32 known.args.px.now i k known.element-px.value eq_i known.element-px.is in
+              ( grind_qf only (ap canonicalize hu, hs.0, epx)
+              , grind_qf only (ap canonicalize hv, hs.1, epx)
+              , grind_qf only (ap canonicalize hw, hs.2, epx)
+              )
+        ]
+    )
+
+pub persp_correct_batch_base-persp_base-preserved {𝓁} : persp_correct_batch_base-persp_base-preserved-goal {𝓁}
+persp_correct_batch_base-persp_base-preserved known =
+    let i = known.persp_base.i in
+    let prev = known.persp_base.invariant.4 in
+    let r = known.persp_correct_hoisted_f32_scalar-rx.result in
+    ( omega
+    , omega (length-set known.persp_base.ox i r.0)
+    , omega (length-set known.persp_base.oy i r.1)
+    , omega (length-set known.persp_base.oz i r.2)
+    , λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( grind only (elements, p.0, lt_i)
+              , grind only (elements, p.1, lt_i)
+              , grind only (elements, p.2, lt_i)
+              )
+          | inr eq_i ↦
+              let hs = known.persp_correct_hoisted_f32_scalar-rx.ensures.value in
+              let hx : lane_f32 (set known.persp_base.ox i r.0) k ≡ r.0 =
+                  grind only (elements, eq_i, known.persp_base.invariant.1, known.persp_base-test.is, known.len-n.ensures.value) in
+              let hy : lane_f32 (set known.persp_base.oy i r.1) k ≡ r.1 =
+                  grind only (elements, eq_i, known.persp_base.invariant.2, known.persp_base-test.is, known.len-n.ensures.value) in
+              let hz : lane_f32 (set known.persp_base.oz i r.2) k ≡ r.2 =
+                  grind only (elements, eq_i, known.persp_base.invariant.3, known.persp_base-test.is, known.len-n.ensures.value) in
+              let ebx = elem_lane_f32 known.args.bx.now i k known.element-bx.value eq_i known.element-bx.is in
+              let eby = elem_lane_f32 known.args.by.now i k known.element-by.value eq_i known.element-by.is in
+              let ebz = elem_lane_f32 known.args.bz.now i k known.element-bz.value eq_i known.element-bz.is in
+              ( grind_qf only (ap canonicalize hx, hs.0, ebx, eby, ebz)
+              , grind_qf only (ap canonicalize hy, hs.1, ebx, eby, ebz)
+              , grind_qf only (ap canonicalize hz, hs.2, ebx, eby, ebz)
+              )
+        ]
+    )

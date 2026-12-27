@@ -1,0 +1,44 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌-◌, ◌≤◌
+from Rattle.software_rasterizer_base.crate.given use
+    barycentric2d_row_base-given, persp_correct_batch_base-given
+from Rattle.software_rasterizer_base.specs use
+    bary2d_hoisted_f32, clane_f32, lane_f32, persp_bc_hoisted_f32
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub barycentric2d_row_base {𝓁} : barycentric2d_row_base-given {𝓁, _}
+barycentric2d_row_base = record {
+  bary_base = λ now.
+    (now.i ≤ length now.args.px.now)
+    × (length now.u_out.old ≡ length now.args.px.now)
+    × (length now.v_out.old ≡ length now.args.px.now)
+    × (length now.w_out.old ≡ length now.args.px.now)
+    × ((k : ℕ) → k < now.i →
+        let r = bary2d_hoisted_f32 now.args.ax now.args.ay now.args.e0x now.args.e0y
+                    now.args.e1x now.args.e1y now.args.inv_det (lane_f32 now.args.px.now k) now.args.py in
+        (clane_f32 now.u_out.old k ≡ r.0)
+        × (clane_f32 now.v_out.old k ≡ r.1)
+        × (clane_f32 now.w_out.old k ≡ r.2));
+  bary_base-measure = λ now. length now.args.px - now.i;
+}
+
+abbrev pub persp_correct_batch_base {𝓁} : persp_correct_batch_base-given {𝓁, _}
+persp_correct_batch_base = record {
+  persp_base = λ now.
+    (now.i ≤ length now.args.bx.now)
+    × (length now.ox.old ≡ length now.args.bx.now)
+    × (length now.oy.old ≡ length now.args.bx.now)
+    × (length now.oz.old ≡ length now.args.bx.now)
+    × ((k : ℕ) → k < now.i →
+        let r = persp_bc_hoisted_f32
+                    (lane_f32 now.args.bx.now k) (lane_f32 now.args.by.now k) (lane_f32 now.args.bz.now k)
+                    now.args.w0 now.args.w1 now.args.w2 in
+        (clane_f32 now.ox.old k ≡ r.0)
+        × (clane_f32 now.oy.old k ≡ r.1)
+        × (clane_f32 now.oz.old k ≡ r.2));
+  persp_base-measure = λ now. length now.args.bx - now.i;
+}

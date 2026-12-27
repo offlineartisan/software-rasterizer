@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved `software_rasterizer_base` and `software_rasterizer_opt`
+//! kernels for direct C++ FFI parity and benchmarking.
+
+use software_rasterizer_base::{
+    barycentric2d_row_base, persp_correct_batch_base,
+};
+use software_rasterizer_opt::{
+    barycentric2d_row_opt, persp_correct_batch_opt,
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sr_barycentric2d_row_base(
+    ax: f32, ay: f32, e0x: f32, e0y: f32, e1x: f32, e1y: f32, inv_det: f32,
+    px: &[f32], py: f32,
+    u_out: &mut [f32], v_out: &mut [f32], w_out: &mut [f32],
+) -> i32 {
+    let n = px.len();
+    if u_out.len() != n || v_out.len() != n || w_out.len() != n {
+        return -1;
+    }
+    barycentric2d_row_base(ax, ay, e0x, e0y, e1x, e1y, inv_det, px, py, u_out, v_out, w_out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sr_barycentric2d_row_opt(
+    ax: f32, ay: f32, e0x: f32, e0y: f32, e1x: f32, e1y: f32, inv_det: f32,
+    px: &[f32], py: f32,
+    u_out: &mut [f32], v_out: &mut [f32], w_out: &mut [f32],
+) -> i32 {
+    let n = px.len();
+    if u_out.len() != n || v_out.len() != n || w_out.len() != n {
+        return -1;
+    }
+    barycentric2d_row_opt(ax, ay, e0x, e0y, e1x, e1y, inv_det, px, py, u_out, v_out, w_out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sr_persp_correct_batch_base(
+    bx: &[f32], by: &[f32], bz: &[f32],
+    w0: f32, w1: f32, w2: f32,
+    ox: &mut [f32], oy: &mut [f32], oz: &mut [f32],
+) -> i32 {
+    let n = bx.len();
+    if by.len() != n || bz.len() != n || ox.len() != n || oy.len() != n || oz.len() != n {
+        return -1;
+    }
+    persp_correct_batch_base(bx, by, bz, w0, w1, w2, ox, oy, oz);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sr_persp_correct_batch_opt(
+    bx: &[f32], by: &[f32], bz: &[f32],
+    w0: f32, w1: f32, w2: f32,
+    ox: &mut [f32], oy: &mut [f32], oz: &mut [f32],
+) -> i32 {
+    let n = bx.len();
+    if by.len() != n || bz.len() != n || ox.len() != n || oy.len() != n || oz.len() != n {
+        return -1;
+    }
+    persp_correct_batch_opt(bx, by, bz, w0, w1, w2, ox, oy, oz);
+    0
+}

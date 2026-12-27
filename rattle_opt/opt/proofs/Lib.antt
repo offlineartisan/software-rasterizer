@@ -1,0 +1,206 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use
+    elem_lane_f32, simd_add_cc, simd_div_rc, simd_f32_op, simd_mul, simd_mul_cc,
+    simd_mul_cr, simd_mul_rc, simd_sub_cc, simd_sub_rc, splat_lane_eq
+from Rattle.software_rasterizer_opt.crate.needs use
+    barycentric2d_hoisted_f32x8-returns-goal,
+    barycentric2d_row_opt-bary_opt_main-preserved-goal,
+    barycentric2d_row_opt-bary_opt_tail-preserved-goal,
+    persp_correct_batch_opt-persp_opt_main-preserved-goal,
+    persp_correct_batch_opt-persp_opt_tail-preserved-goal,
+    persp_correct_hoisted_f32x8-returns-goal
+from Rattle.software_rasterizer_opt.specs use one32
+from RattleIeee.Arithmetic use sub
+from RattleIeee.Float use binary32, canonicalize
+from native.List use elements, length-set, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, length-set)
+
+pub barycentric2d_hoisted_f32x8-returns {𝓁} : barycentric2d_hoisted_f32x8-returns-goal {𝓁}
+barycentric2d_hoisted_f32x8-returns known l lt =
+    let hv2x = simd_f32_op (sub binary32) known.args.vpx known.args.vax known.sub-v2x.result l known.sub-v2x.ensures.value omega omega in
+    let hv2y = simd_f32_op (sub binary32) known.args.vpy known.args.vay known.sub-v2y.result l known.sub-v2y.ensures.value omega omega in
+    let hm1 = simd_mul_cr known.sub-v2x.result known.args.ve1y known.mul.result l known.mul.ensures.value omega omega in
+    let hm2 = simd_mul_rc known.args.ve1x known.sub-v2y.result known.mul-2.result l known.mul-2.ensures.value omega omega in
+    let hev = simd_sub_cc known.mul.result known.mul-2.result known.sub-ev.result l known.sub-ev.ensures.value omega omega in
+    let hm3 = simd_mul_rc known.args.ve0x known.sub-v2y.result known.mul-3.result l known.mul-3.ensures.value omega omega in
+    let hm4 = simd_mul_cr known.sub-v2x.result known.args.ve0y known.mul-4.result l known.mul-4.ensures.value omega omega in
+    let hew = simd_sub_cc known.mul-3.result known.mul-4.result known.sub-ew.result l known.sub-ew.ensures.value omega omega in
+    let hv = simd_mul_cr known.sub-ev.result known.args.vinv_det known.mul-v.result l known.mul-v.ensures.value omega omega in
+    let hw = simd_mul_cr known.sub-ew.result known.args.vinv_det known.mul-w.result l known.mul-w.ensures.value omega omega in
+    let hu1 = simd_sub_rc known.args.vone known.mul-v.result known.sub.result l known.sub.ensures.value omega omega in
+    let hu = simd_sub_cc known.sub.result known.mul-w.result known.sub-u.result l known.sub-u.ensures.value omega omega in
+    let hone = known.requires l lt in
+    ( grind only (canon, hv2x, hv2y, hm1, hm2, hev, hm3, hm4, hew, hv, hw, hu1, hu, hone)
+    , grind only (canon, hv2x, hv2y, hm1, hm2, hev, hv)
+    , grind only (canon, hv2x, hv2y, hm3, hm4, hew, hw)
+    )
+
+pub barycentric2d_row_opt-bary_opt_main-preserved {𝓁} : barycentric2d_row_opt-bary_opt_main-preserved-goal {𝓁}
+barycentric2d_row_opt-bary_opt_main-preserved known =
+    let i = known.bary_opt_main.i in
+    let prev = known.bary_opt_main.invariant.4 in
+    ( omega, omega, omega, omega
+    , λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( ap canonicalize (known.store_f32x8.ensures.before k lt_i) ∙ p.0
+              , ap canonicalize (known.store_f32x8-2.ensures.before k lt_i) ∙ p.1
+              , ap canonicalize (known.store_f32x8-3.ensures.before k lt_i) ∙ p.2
+              )
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hstu = ap (λ idx. clane_f32 known.borrow-store_f32x8.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8.ensures.inside l hl) in
+              let hstv = ap (λ idx. clane_f32 known.borrow-store_f32x8-2.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8-2.ensures.inside l hl) in
+              let hstw = ap (λ idx. clane_f32 known.borrow-store_f32x8-3.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8-3.ensures.inside l hl) in
+              let hres = known.barycentric2d_hoisted_f32x8-vu.ensures.value l hl in
+              let lpx = known.load_f32x8-vpx.ensures.value l hl ∙ ap (lane_f32 known.args.px.now) hk in
+              let s_ax = splat_lane_eq 8 known.args.ax known.splat-vax.result l known.splat-vax.ensures.value hl in
+              let s_ay = splat_lane_eq 8 known.args.ay known.splat-vay.result l known.splat-vay.ensures.value hl in
+              let s_e0x = splat_lane_eq 8 known.args.e0x known.splat-ve0x.result l known.splat-ve0x.ensures.value hl in
+              let s_e0y = splat_lane_eq 8 known.args.e0y known.splat-ve0y.result l known.splat-ve0y.ensures.value hl in
+              let s_e1x = splat_lane_eq 8 known.args.e1x known.splat-ve1x.result l known.splat-ve1x.ensures.value hl in
+              let s_e1y = splat_lane_eq 8 known.args.e1y known.splat-ve1y.result l known.splat-ve1y.ensures.value hl in
+              let s_inv = splat_lane_eq 8 known.args.inv_det known.splat-vinv_det.result l known.splat-vinv_det.ensures.value hl in
+              let s_py = splat_lane_eq 8 known.args.py known.splat-vpy.result l known.splat-vpy.ensures.value hl in
+              ( grind_qf only (hstu, hres.0, lpx, s_ax, s_ay, s_e0x, s_e0y, s_e1x, s_e1y, s_inv, s_py)
+              , grind_qf only (hstv, hres.1, lpx, s_ax, s_ay, s_e0x, s_e0y, s_e1x, s_e1y, s_inv, s_py)
+              , grind_qf only (hstw, hres.2, lpx, s_ax, s_ay, s_e0x, s_e0y, s_e1x, s_e1y, s_inv, s_py)
+              )
+        ]
+    )
+
+pub barycentric2d_row_opt-bary_opt_tail-preserved {𝓁} : barycentric2d_row_opt-bary_opt_tail-preserved-goal {𝓁}
+barycentric2d_row_opt-bary_opt_tail-preserved known =
+    let i = known.bary_opt_tail.i in
+    let prev = known.bary_opt_tail.invariant.4 in
+    let r = known.barycentric2d_hoisted_f32_scalar-u.result in
+    ( omega
+    , omega (length-set known.bary_opt_tail.u_out i r.0)
+    , omega (length-set known.bary_opt_tail.v_out i r.1)
+    , omega (length-set known.bary_opt_tail.w_out i r.2)
+    , λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( grind only (elements, p.0, lt_i)
+              , grind only (elements, p.1, lt_i)
+              , grind only (elements, p.2, lt_i)
+              )
+          | inr eq_i ↦
+              let hs = known.barycentric2d_hoisted_f32_scalar-u.ensures.value in
+              let hu : lane_f32 (set known.bary_opt_tail.u_out i r.0) k ≡ r.0 =
+                  grind only (elements, eq_i, known.bary_opt_tail.invariant.1, known.bary_opt_tail-test.is, known.len-n.ensures.value) in
+              let hv : lane_f32 (set known.bary_opt_tail.v_out i r.1) k ≡ r.1 =
+                  grind only (elements, eq_i, known.bary_opt_tail.invariant.2, known.bary_opt_tail-test.is, known.len-n.ensures.value) in
+              let hw : lane_f32 (set known.bary_opt_tail.w_out i r.2) k ≡ r.2 =
+                  grind only (elements, eq_i, known.bary_opt_tail.invariant.3, known.bary_opt_tail-test.is, known.len-n.ensures.value) in
+              let epx = elem_lane_f32 known.args.px.now i k known.element-px.value eq_i known.element-px.is in
+              ( grind_qf only (ap canonicalize hu, hs.0, epx)
+              , grind_qf only (ap canonicalize hv, hs.1, epx)
+              , grind_qf only (ap canonicalize hw, hs.2, epx)
+              )
+        ]
+    )
+
+pub persp_correct_hoisted_f32x8-returns {𝓁} : persp_correct_hoisted_f32x8-returns-goal {𝓁}
+persp_correct_hoisted_f32x8-returns known l lt =
+    let hp0 = simd_mul known.args.vbx known.args.vw0 known.mul-pw0.result l known.mul-pw0.ensures.value omega omega in
+    let hp1 = simd_mul known.args.vby known.args.vw1 known.mul-pw1.result l known.mul-pw1.ensures.value omega omega in
+    let hp2 = simd_mul known.args.vbz known.args.vw2 known.mul-pw2.result l known.mul-pw2.ensures.value omega omega in
+    let ha1 = simd_add_cc known.mul-pw0.result known.mul-pw1.result known.add.result l known.add.ensures.value omega omega in
+    let hw = simd_add_cc known.add.result known.mul-pw2.result known.add-w.result l known.add-w.ensures.value omega omega in
+    let hinv = simd_div_rc known.args.vone known.add-w.result known.div-inv_w.result l known.div-inv_w.ensures.value omega omega in
+    let hrx = simd_mul_cc known.mul-pw0.result known.div-inv_w.result known.mul.result l known.mul.ensures.value omega omega in
+    let hry = simd_mul_cc known.mul-pw1.result known.div-inv_w.result known.mul-2.result l known.mul-2.ensures.value omega omega in
+    let hrz = simd_mul_cc known.mul-pw2.result known.div-inv_w.result known.mul-3.result l known.mul-3.ensures.value omega omega in
+    let hone = known.requires l lt in
+    ( grind only (canon, hp0, hp1, hp2, ha1, hw, hinv, hrx, hone)
+    , grind only (canon, hp0, hp1, hp2, ha1, hw, hinv, hry, hone)
+    , grind only (canon, hp0, hp1, hp2, ha1, hw, hinv, hrz, hone)
+    )
+
+pub persp_correct_batch_opt-persp_opt_main-preserved {𝓁} : persp_correct_batch_opt-persp_opt_main-preserved-goal {𝓁}
+persp_correct_batch_opt-persp_opt_main-preserved known =
+    let i = known.persp_opt_main.i in
+    let prev = known.persp_opt_main.invariant.4 in
+    ( omega, omega, omega, omega
+    , λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( ap canonicalize (known.store_f32x8.ensures.before k lt_i) ∙ p.0
+              , ap canonicalize (known.store_f32x8-2.ensures.before k lt_i) ∙ p.1
+              , ap canonicalize (known.store_f32x8-3.ensures.before k lt_i) ∙ p.2
+              )
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hstx = ap (λ idx. clane_f32 known.borrow-store_f32x8.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8.ensures.inside l hl) in
+              let hsty = ap (λ idx. clane_f32 known.borrow-store_f32x8-2.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8-2.ensures.inside l hl) in
+              let hstz = ap (λ idx. clane_f32 known.borrow-store_f32x8-3.new idx) (sym hk) ∙ ap canonicalize (known.store_f32x8-3.ensures.inside l hl) in
+              let hres = known.persp_correct_hoisted_f32x8-rx.ensures.value l hl in
+              let lbx = known.load_f32x8.ensures.value l hl ∙ ap (lane_f32 known.args.bx.now) hk in
+              let lby = known.load_f32x8-2.ensures.value l hl ∙ ap (lane_f32 known.args.by.now) hk in
+              let lbz = known.load_f32x8-3.ensures.value l hl ∙ ap (lane_f32 known.args.bz.now) hk in
+              let s_w0 = splat_lane_eq 8 known.args.w0 known.splat-vw0.result l known.splat-vw0.ensures.value hl in
+              let s_w1 = splat_lane_eq 8 known.args.w1 known.splat-vw1.result l known.splat-vw1.ensures.value hl in
+              let s_w2 = splat_lane_eq 8 known.args.w2 known.splat-vw2.result l known.splat-vw2.ensures.value hl in
+              ( grind_qf only (hstx, hres.0, lbx, lby, lbz, s_w0, s_w1, s_w2)
+              , grind_qf only (hsty, hres.1, lbx, lby, lbz, s_w0, s_w1, s_w2)
+              , grind_qf only (hstz, hres.2, lbx, lby, lbz, s_w0, s_w1, s_w2)
+              )
+        ]
+    )
+
+pub persp_correct_batch_opt-persp_opt_tail-preserved {𝓁} : persp_correct_batch_opt-persp_opt_tail-preserved-goal {𝓁}
+persp_correct_batch_opt-persp_opt_tail-preserved known =
+    let i = known.persp_opt_tail.i in
+    let prev = known.persp_opt_tail.invariant.4 in
+    let r = known.persp_correct_hoisted_f32_scalar-rx.result in
+    ( omega
+    , omega (length-set known.persp_opt_tail.ox i r.0)
+    , omega (length-set known.persp_opt_tail.oy i r.1)
+    , omega (length-set known.persp_opt_tail.oz i r.2)
+    , λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              ( grind only (elements, p.0, lt_i)
+              , grind only (elements, p.1, lt_i)
+              , grind only (elements, p.2, lt_i)
+              )
+          | inr eq_i ↦
+              let hs = known.persp_correct_hoisted_f32_scalar-rx.ensures.value in
+              let hx : lane_f32 (set known.persp_opt_tail.ox i r.0) k ≡ r.0 =
+                  grind only (elements, eq_i, known.persp_opt_tail.invariant.1, known.persp_opt_tail-test.is, known.len-n.ensures.value) in
+              let hy : lane_f32 (set known.persp_opt_tail.oy i r.1) k ≡ r.1 =
+                  grind only (elements, eq_i, known.persp_opt_tail.invariant.2, known.persp_opt_tail-test.is, known.len-n.ensures.value) in
+              let hz : lane_f32 (set known.persp_opt_tail.oz i r.2) k ≡ r.2 =
+                  grind only (elements, eq_i, known.persp_opt_tail.invariant.3, known.persp_opt_tail-test.is, known.len-n.ensures.value) in
+              let ebx = elem_lane_f32 known.args.bx.now i k known.element-bx.value eq_i known.element-bx.is in
+              let eby = elem_lane_f32 known.args.by.now i k known.element-by.value eq_i known.element-by.is in
+              let ebz = elem_lane_f32 known.args.bz.now i k known.element-bz.value eq_i known.element-bz.is in
+              ( grind_qf only (ap canonicalize hx, hs.0, ebx, eby, ebz)
+              , grind_qf only (ap canonicalize hy, hs.1, ebx, eby, ebz)
+              , grind_qf only (ap canonicalize hz, hs.2, ebx, eby, ebz)
+              )
+        ]
+    )

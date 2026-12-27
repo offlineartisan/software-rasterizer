@@ -1,0 +1,92 @@
+-- SPDX-License-Identifier: MIT
+-- Specifications for nikolausrauch/software-rasterizer proved kernels (Regime B & C).
+-- Re-exports shared primitives from `@rattle_dsp_proofs//dsp_core` without duplication.
+
+from Prim.Native.Nat use ℕ
+pub from Rattle.dsp_core.specs.Geom use cross_q_z
+pub from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Bits use of_bits
+pub from RattleIeee.Float use Float, binary32, canonicalize
+from reals.Rational.Rat use ℚ, 𝟙, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌/◌ as ◌/ℚ◌
+
+abbrev pub one32 : Float
+one32 = of_bits binary32 0x3f800000
+
+abbrev pub sub32_spec : Float → Float → Float
+sub32_spec a b = sub binary32 a b
+
+abbrev pub mul32_spec : Float → Float → Float
+mul32_spec a b = mul binary32 a b
+
+abbrev pub add32_spec : Float → Float → Float
+add32_spec a b = add binary32 a b
+
+abbrev pub div32_spec : Float → Float → Float
+div32_spec a b = div binary32 a b
+
+-- 2D triangle signed area determinant (matches cross(v1 - v0, v2 - v0).z and barycentric D)
+abbrev pub tri_det2d_f32 : Float → Float → Float → Float → Float → Float → Float
+tri_det2d_f32 ax ay bx by cx cy =
+    let e0x = sub binary32 bx ax in
+    let e0y = sub binary32 by ay in
+    let e1x = sub binary32 cx ax in
+    let e1y = sub binary32 cy ay in
+    sub binary32 (mul binary32 e0x e1y) (mul binary32 e1x e0y)
+
+-- Upstream per-pixel barycentric evaluation (2 divisions/pixel)
+abbrev pub bary2d_upstream_f32 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float × Float × Float
+bary2d_upstream_f32 ax ay bx by cx cy px py =
+    let e0x = sub binary32 bx ax in
+    let e0y = sub binary32 by ay in
+    let e1x = sub binary32 cx ax in
+    let e1y = sub binary32 cy ay in
+    let v2x = sub binary32 px ax in
+    let v2y = sub binary32 py ay in
+    let det = sub binary32 (mul binary32 e0x e1y) (mul binary32 e1x e0y) in
+    let v = div binary32 (sub binary32 (mul binary32 v2x e1y) (mul binary32 e1x v2y)) det in
+    let w = div binary32 (sub binary32 (mul binary32 e0x v2y) (mul binary32 v2x e0y)) det in
+    let u = sub binary32 (sub binary32 one32 v) w in
+    (u, v, w)
+
+-- Hoisted-inverse barycentric evaluation (0 divisions/pixel)
+abbrev pub bary2d_hoisted_f32 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float × Float × Float
+bary2d_hoisted_f32 ax ay e0x e0y e1x e1y inv_det px py =
+    let v2x = sub binary32 px ax in
+    let v2y = sub binary32 py ay in
+    let ev = sub binary32 (mul binary32 v2x e1y) (mul binary32 e1x v2y) in
+    let ew = sub binary32 (mul binary32 e0x v2y) (mul binary32 v2x e0y) in
+    let v = mul binary32 ev inv_det in
+    let w = mul binary32 ew inv_det in
+    let u = sub binary32 (sub binary32 one32 v) w in
+    (u, v, w)
+
+-- Upstream perspective-correct barycentrics (3 divisions/fragment)
+abbrev pub persp_bc_upstream_f32 :
+    Float → Float → Float → Float → Float → Float → Float × Float × Float
+persp_bc_upstream_f32 bx by bz w0 w1 w2 =
+    let w = add binary32 (add binary32 (mul binary32 bx w0) (mul binary32 by w1)) (mul binary32 bz w2) in
+    let px = mul binary32 (mul binary32 (div binary32 one32 w) bx) w0 in
+    let py = mul binary32 (mul binary32 (div binary32 one32 w) by) w1 in
+    let pz = mul binary32 (mul binary32 (div binary32 one32 w) bz) w2 in
+    (px, py, pz)
+
+-- Hoisted single-reciprocal perspective-correct barycentrics (1 division/fragment)
+abbrev pub persp_bc_hoisted_f32 :
+    Float → Float → Float → Float → Float → Float → Float × Float × Float
+persp_bc_hoisted_f32 bx by bz w0 w1 w2 =
+    let pw0 = mul binary32 bx w0 in
+    let pw1 = mul binary32 by w1 in
+    let pw2 = mul binary32 bz w2 in
+    let w = add binary32 (add binary32 pw0 pw1) pw2 in
+    let inv_w = div binary32 one32 w in
+    (mul binary32 pw0 inv_w, mul binary32 pw1 inv_w, mul binary32 pw2 inv_w)
+
+-- Exact ℚ unnormalized edge functions (justifies incremental stepping & hoisted inv_det)
+abbrev pub edge_ev_q : ℚ → ℚ → ℚ → ℚ → ℚ
+edge_ev_q e1x e1y v2x v2y = v2x *ℚ e1y -ℚ e1x *ℚ v2y
+
+abbrev pub edge_ew_q : ℚ → ℚ → ℚ → ℚ → ℚ
+edge_ew_q e0x e0y v2x v2y = e0x *ℚ v2y -ℚ v2x *ℚ e0y

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "software_rasterizer_opt",
+    proved = True,
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:software_rasterizer_base",
+        "@rattle//library/std",
+        "@rattle_dsp_proofs//dsp_core",
+    ],
+)
+
+rattle_test(
+    name = "software_rasterizer_opt_test",
+    size = "small",
+    crate = ":software_rasterizer_opt",
+    proved = True,
+)
